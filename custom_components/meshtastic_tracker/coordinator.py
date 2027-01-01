@@ -37,6 +37,9 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
         encryption_key: Optional[str] = None,
         virtual_node_id: str = DEFAULT_VIRTUAL_NODE_ID,
         use_aead: bool = False,
+        send_channel_name: str | None = None,
+        send_encryption_key: Optional[str] = None,
+        send_use_aead: bool | None = None,
         debounce_ms: int = 100,
     ) -> None:
         """Initialize the coordinator."""
@@ -63,6 +66,15 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
         self.encryption_key = encryption_key
         self.virtual_node_id = virtual_node_id
         self.use_aead = use_aead
+        self.send_channel_name = send_channel_name or channel_name
+        self.send_encryption_key = (
+            send_encryption_key
+            if send_encryption_key is not None
+            else encryption_key
+        )
+        self.send_use_aead = (
+            bool(send_use_aead) if send_use_aead is not None else bool(use_aead)
+        )
         self._mqtt_unsub_proto = None
         self.latest: dict[str, Any] = {}
         self._debounce_task: asyncio.Task | None = None

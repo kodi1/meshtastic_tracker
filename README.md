@@ -61,9 +61,10 @@ You can install this integration directly through HACS.
 
 1. Go to **Settings → Devices & Services → Add Integration**.  
 2. Search for **Meshtastic Tracker**.  
-3. Enter the base topic (e.g. `msh/EU_868`), channel name (e.g. `LongFast`), channel PSK, and virtual sender node ID (default `!deadbeef`).
-4. Enable **Channel uses AEAD** if the channel was switched to AES-CCM on Meshtastic 2.8.1 or later. Otherwise leave it off for standard AES-CTR channels.
-5. Save — entities will appear automatically.
+3. Enter the base topic (e.g. `msh/EU_868`), the tracked-nodes channel name and PSK, and the virtual sender node ID (default `!deadfeef`).
+4. Configure the **virtual sender channel name and PSK** separately. This is the channel/key used when Home Assistant publishes messages as the virtual sender; it can be the same as or different from the tracked-nodes channel.
+5. Enable **uses AEAD** separately for the tracked-nodes channel and the virtual sender channel if that channel uses AES-CCM on Meshtastic 2.8.1 or later.
+6. Save — entities will appear automatically.
 
 ---
 
@@ -72,7 +73,7 @@ You can install this integration directly through HACS.
 Meshtastic 2.8 removed MQTT JSON support, so sending uses encrypted protobuf `ServiceEnvelope` packets on the `/2/e/` topic family.
 
 - Only **channel broadcasts** are supported (`to_id: "!FFFFFFFF"`). Direct messages are rejected because 2.8 requires PKI encryption for them.
-- The channel name and PSK configured during setup are used for packet construction. Configure the PSK explicitly—use `AQ==` for the public default channel.
+- The **virtual sender channel name and PSK** configured during setup are used for packet construction. Configure the PSK explicitly—use `AQ==` for the public default channel. The tracked-nodes channel/key is used for receiving.
 - Messages are sent as a configurable **virtual node ID**, default `!deadbeef`. This ID must differ from the real MQTT gateway's node ID so the gateway accepts the downlink. It should not collide with a real node on the mesh.
 - Outgoing packets are signed only by channel encryption. Recipients using the default `Compatible` packet-signature policy accept them; `Strict` mode may reject them.
 

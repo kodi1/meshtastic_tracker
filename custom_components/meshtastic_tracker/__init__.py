@@ -13,6 +13,9 @@ from .const import (
     CONF_TRACKED_NODES,
     CONF_FRIENDLY_NAME,
     CONF_ENCRYPTION_KEY,
+    CONF_SEND_CHANNEL_NAME,
+    CONF_SEND_ENCRYPTION_KEY,
+    CONF_SEND_USE_AEAD,
     CONF_VIRTUAL_NODE_ID,
     CONF_USE_AEAD,
     CONF_DEBOUNCE_MS,
@@ -49,6 +52,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         or data.get(CONF_FRIENDLY_NAME, "Meshtastic Tracker")
     )
     encryption_key = options.get(CONF_ENCRYPTION_KEY, data.get(CONF_ENCRYPTION_KEY))
+    send_channel_name = options.get(
+        CONF_SEND_CHANNEL_NAME,
+        data.get(CONF_SEND_CHANNEL_NAME, channel_name),
+    )
+    send_encryption_key = options.get(
+        CONF_SEND_ENCRYPTION_KEY,
+        data.get(CONF_SEND_ENCRYPTION_KEY, encryption_key),
+    )
+    send_use_aead = options.get(
+        CONF_SEND_USE_AEAD, data.get(CONF_SEND_USE_AEAD, None)
+    )
     virtual_node_id = str(
         options.get(
             CONF_VIRTUAL_NODE_ID,
@@ -71,6 +85,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         encryption_key=encryption_key,
         virtual_node_id=virtual_node_id,
         use_aead=use_aead,
+        send_channel_name=send_channel_name,
+        send_encryption_key=send_encryption_key,
+        send_use_aead=(
+            bool(send_use_aead)
+            if send_use_aead is not None
+            else use_aead
+        ),
         debounce_ms=debounce_ms,
     )
 
@@ -119,9 +140,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 )
 
             send_coordinator = _select_send_coordinator(call)
-            if not send_coordinator.encryption_key:
+            if not send_coordinator.send_encryption_key:
                 raise HomeAssistantError(
-                    "No channel key is configured for Meshtastic Tracker"
+                    "No channel key is configured for the virtual sender"
                 )
 
             if "channel" in data:
@@ -144,23 +165,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     text=text,
                     from_id=from_id,
                     to_id=to_id,
-                    channel_name=send_coordinator.channel_name,
-                    key_b64=send_coordinator.encryption_key,
-                    use_aead=send_coordinator.use_aead,
+                    channel_name=send_coordinator.send_channel_name,
+                    key_b64=send_coordinator.send_encryption_key,
+                    use_aead=send_coordinator.send_use_aead,
                 )
             except ValueError as exc:
                 raise HomeAssistantError(f"Failed to generate payload: {exc}") from exc
 
             mqtt_topic = (
                 f"{send_coordinator.base_topic}/2/e/"
-                f"{send_coordinator.channel_name}/{send_coordinator.virtual_node_id}"
+                f"{send_coordinator.send_channel_name}/{send_coordinator.virtual_node_id}"
             )
             _LOGGER.debug(
                 "Publishing Meshtastic channel message from %s on %s (channel=%s, aead=%s)",
                 send_coordinator.virtual_node_id,
                 mqtt_topic,
-                send_coordinator.channel_name,
-                send_coordinator.use_aead,
+                send_coordinator.send_channel_name,
+                send_coordinator.send_use_aead,
             )
             await mqtt.async_publish(
                 hass, mqtt_topic, payload, qos=0, retain=False, encoding=None
@@ -227,6 +248,15 @@ async def reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     new_channel = entry.options.get(CONF_CHANNEL_NAME, coordinator.channel_name)
     new_nodes = entry.options.get(CONF_TRACKED_NODES, coordinator.tracked_nodes)
     new_key = entry.options.get(CONF_ENCRYPTION_KEY, coordinator.encryption_key)
+    new_send_channel = entry.options.get(
+        CONF_SEND_CHANNEL_NAME, coordinator.send_channel_name
+    )
+    new_send_key = entry.options.get(
+        CONF_SEND_ENCRYPTION_KEY, coordinator.send_encryption_key
+    )
+    new_send_use_aead = bool(
+        entry.options.get(CONF_SEND_USE_AEAD, coordinator.send_use_aead)
+    )
     new_virtual_id = str(
         entry.options.get(CONF_VIRTUAL_NODE_ID, coordinator.virtual_node_id)
     ).lower()
@@ -251,6 +281,9 @@ async def reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         or new_channel != coordinator.channel_name
         or new_nodes != coordinator.tracked_nodes
         or new_key != coordinator.encryption_key
+        or new_send_channel != coordinator.send_channel_name
+        or new_send_key != coordinator.send_encryption_key
+        or new_send_use_aead != coordinator.send_use_aead
         or new_virtual_id != coordinator.virtual_node_id
         or new_use_aead != coordinator.use_aead
         or abs(new_debounce - coordinator._debounce_delay * 1000) > 1

@@ -4,6 +4,9 @@ DOMAIN = "meshtastic_tracker"
 
 # Configuration keys
 CONF_ENCRYPTION_KEY = "encryption_key"
+CONF_SEND_CHANNEL_NAME = "send_channel_name"
+CONF_SEND_ENCRYPTION_KEY = "send_encryption_key"
+CONF_SEND_USE_AEAD = "send_use_aead"
 CONF_VIRTUAL_NODE_ID = "virtual_node_id"
 CONF_USE_AEAD = "use_aead"
 CONF_TRACKED_NODES = "tracked_nodes"

@@ -1,16 +1,33 @@
 {
   "title": "Meshtastic Tracker",
   "options": {
-    "track_nodes": "Comma-separated node IDs to track",
-    "mqtt_topic": "MQTT topic",
-    "pdop_min_threshold": "Minimum acceptable PDOP",
-    "pdop_max_threshold": "Maximum acceptable PDOP"
+    "step": {
+      "init": {
+        "title": "Meshtastic Tracker Options",
+        "description": "Configure the tracked-nodes channel, the virtual sender channel, and GPS filtering.",
+        "data": {
+          "base_topic": "Base MQTT topic",
+          "channel_name": "Tracked nodes channel name",
+          "encryption_key": "Tracked nodes channel PSK",
+          "use_aead": "Tracked nodes channel uses AEAD",
+          "virtual_node_id": "Virtual sender node ID",
+          "send_channel_name": "Virtual sender channel name",
+          "send_encryption_key": "Virtual sender channel PSK",
+          "send_use_aead": "Virtual sender channel uses AEAD",
+          "pdop_min_threshold": "Minimum acceptable PDOP",
+          "pdop_max_threshold": "Maximum acceptable PDOP",
+          "debounce_ms": "Debounce time (ms)"
+        }
+      }
+    }
   },
   "config": {
     "error": {
       "invalid_base_topic": "Base topic must be non-empty and must not contain '+' or '#'.",
       "invalid_channel_key": "Enter a valid Base64 Meshtastic channel PSK (for example AQ== for the public default key).",
       "invalid_channel_name": "Channel name must be non-empty and must not contain '/', '+' or '#'.",
+      "invalid_send_channel_name": "Virtual sender channel name must be non-empty and must not contain '/', '+' or '#'.",
+      "invalid_send_channel_key": "Enter a valid Base64 PSK for the virtual sender channel.",
       "invalid_node_id": "Enter node IDs in the format !XXXXXXXX.",
       "invalid_pdop_range": "Minimum PDOP must be lower than maximum PDOP.",
       "invalid_virtual_node_id": "Virtual node ID must be !XXXXXXXX and cannot be !FFFFFFFF.",
@@ -19,11 +36,23 @@
     "step": {
       "user": {
         "title": "Meshtastic Tracker Configuration",
-        "description": "Configure tracked nodes, the MQTT channel, and the virtual sender used for outgoing messages."
+        "description": "Configure tracked nodes, the channel used to receive them, and the separate virtual sender channel used for outgoing messages.",
+        "data": {
+          "tracked_nodes": "Tracked node IDs (comma-separated)",
+          "base_topic": "Base MQTT topic",
+          "channel_name": "Tracked nodes channel name",
+          "encryption_key": "Tracked nodes channel PSK",
+          "use_aead": "Tracked nodes channel uses AEAD",
+          "virtual_node_id": "Virtual sender node ID",
+          "send_channel_name": "Virtual sender channel name",
+          "send_encryption_key": "Virtual sender channel PSK",
+          "send_use_aead": "Virtual sender channel uses AEAD",
+          "debounce_ms": "Debounce time (ms)"
+        }
       },
       "init": {
         "title": "Meshtastic Tracker Options",
-        "description": "Configure the MQTT channel, virtual sender, PSK, and GPS filtering."
+        "description": "Configure the tracked-nodes channel, the virtual sender channel, and GPS filtering."
       }
     }
   }

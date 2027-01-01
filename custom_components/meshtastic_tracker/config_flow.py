@@ -10,6 +10,9 @@ from .const import (
     DOMAIN,
     CONF_TRACKED_NODES,
     CONF_ENCRYPTION_KEY,
+    CONF_SEND_CHANNEL_NAME,
+    CONF_SEND_ENCRYPTION_KEY,
+    CONF_SEND_USE_AEAD,
     CONF_BASE_TOPIC,
     CONF_CHANNEL_NAME,
     CONF_VIRTUAL_NODE_ID,
@@ -53,6 +56,19 @@ def _validate_send_settings(
     except ValueError:
         errors["base"] = "invalid_channel_key"
 
+    send_channel_name = str(user_input.get(CONF_SEND_CHANNEL_NAME, "")).strip()
+    try:
+        user_input[CONF_SEND_CHANNEL_NAME] = validate_channel_name(send_channel_name)
+    except HomeAssistantError:
+        errors["base"] = "invalid_send_channel_name"
+
+    send_encryption_key = str(user_input.get(CONF_SEND_ENCRYPTION_KEY, "")).strip()
+    try:
+        decode_channel_key(send_encryption_key)
+        user_input[CONF_SEND_ENCRYPTION_KEY] = send_encryption_key
+    except ValueError:
+        errors["base"] = "invalid_send_channel_key"
+
     virtual_id = str(
         user_input.get(CONF_VIRTUAL_NODE_ID, DEFAULT_VIRTUAL_NODE_ID)
     ).strip()
@@ -72,6 +88,9 @@ def _validate_send_settings(
         user_input[CONF_BASE_TOPIC] = base_topic
 
     user_input[CONF_USE_AEAD] = bool(user_input.get(CONF_USE_AEAD, False))
+    user_input[CONF_SEND_USE_AEAD] = bool(
+        user_input.get(CONF_SEND_USE_AEAD, False)
+    )
     return errors
 
 
@@ -118,11 +137,20 @@ class MeshtasticConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vol.Required(
                     CONF_ENCRYPTION_KEY, default=DEFAULT_KEY
                 ): selector.TextSelector(selector.TextSelectorConfig(multiline=False)),
+                vol.Optional(
+                    CONF_USE_AEAD, default=False
+                ): selector.BooleanSelector(),
                 vol.Required(
                     CONF_VIRTUAL_NODE_ID, default=DEFAULT_VIRTUAL_NODE_ID
                 ): selector.TextSelector(selector.TextSelectorConfig(multiline=False)),
+                vol.Required(
+                    CONF_SEND_CHANNEL_NAME, default=DEFAULT_CHANNEL_NAME
+                ): selector.TextSelector(selector.TextSelectorConfig(multiline=False)),
+                vol.Required(
+                    CONF_SEND_ENCRYPTION_KEY, default=DEFAULT_KEY
+                ): selector.TextSelector(selector.TextSelectorConfig(multiline=False)),
                 vol.Optional(
-                    CONF_USE_AEAD, default=False
+                    CONF_SEND_USE_AEAD, default=False
                 ): selector.BooleanSelector(),
                 vol.Optional(
                     CONF_DEBOUNCE_MS, default=DEFAULT_DEBOUNCE_MS
@@ -146,9 +174,11 @@ class MeshtasticConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "CONF_TRACK_NODES": "Comma-separated node IDs (e.g. !ABCDEFGH,!12345678)",
                 "CONF_BASE_TOPIC": "Base MQTT topic (e.g. msh/EU_868)",
-                "CONF_CHANNEL_NAME": "Channel name (e.g. LongFast)",
-                "CONF_ENCRYPTION_KEY": "Channel PSK (Base64, e.g. AQ== for the public default key)",
+                "CONF_CHANNEL_NAME": "Tracked nodes channel name (e.g. LongFast)",
+                "CONF_ENCRYPTION_KEY": "Tracked nodes channel PSK (Base64, e.g. AQ== for the public default key)",
                 "CONF_VIRTUAL_NODE_ID": "Virtual sender node ID used for outgoing channel messages",
+                "CONF_SEND_CHANNEL_NAME": "Outgoing/virtual sender channel name",
+                "CONF_SEND_ENCRYPTION_KEY": "Outgoing/virtual sender channel PSK (Base64)",
             },
         )
 
@@ -211,6 +241,14 @@ class MeshtasticOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_ENCRYPTION_KEY, data.get(CONF_ENCRYPTION_KEY, DEFAULT_KEY)
                     ),
                 ): selector.TextSelector(selector.TextSelectorConfig(multiline=False)),
+                vol.Optional(
+                    CONF_USE_AEAD,
+                    default=bool(
+                        current.get(
+                            CONF_USE_AEAD, data.get(CONF_USE_AEAD, False)
+                        )
+                    ),
+                ): selector.BooleanSelector(),
                 vol.Required(
                     CONF_VIRTUAL_NODE_ID,
                     default=current.get(
@@ -218,11 +256,44 @@ class MeshtasticOptionsFlowHandler(config_entries.OptionsFlow):
                         data.get(CONF_VIRTUAL_NODE_ID, DEFAULT_VIRTUAL_NODE_ID),
                     ),
                 ): selector.TextSelector(selector.TextSelectorConfig(multiline=False)),
+                vol.Required(
+                    CONF_SEND_CHANNEL_NAME,
+                    default=current.get(
+                        CONF_SEND_CHANNEL_NAME,
+                        data.get(
+                            CONF_SEND_CHANNEL_NAME,
+                            current.get(
+                                CONF_CHANNEL_NAME,
+                                data.get(CONF_CHANNEL_NAME, DEFAULT_CHANNEL_NAME),
+                            ),
+                        ),
+                    ),
+                ): selector.TextSelector(selector.TextSelectorConfig(multiline=False)),
+                vol.Required(
+                    CONF_SEND_ENCRYPTION_KEY,
+                    default=current.get(
+                        CONF_SEND_ENCRYPTION_KEY,
+                        data.get(
+                            CONF_SEND_ENCRYPTION_KEY,
+                            current.get(
+                                CONF_ENCRYPTION_KEY,
+                                data.get(CONF_ENCRYPTION_KEY, DEFAULT_KEY),
+                            ),
+                        ),
+                    ),
+                ): selector.TextSelector(selector.TextSelectorConfig(multiline=False)),
                 vol.Optional(
-                    CONF_USE_AEAD,
+                    CONF_SEND_USE_AEAD,
                     default=bool(
                         current.get(
-                            CONF_USE_AEAD, data.get(CONF_USE_AEAD, False)
+                            CONF_SEND_USE_AEAD,
+                            data.get(
+                                CONF_SEND_USE_AEAD,
+                                current.get(
+                                    CONF_USE_AEAD,
+                                    data.get(CONF_USE_AEAD, False),
+                                ),
+                            ),
                         )
                     ),
                 ): selector.BooleanSelector(),
@@ -261,8 +332,10 @@ class MeshtasticOptionsFlowHandler(config_entries.OptionsFlow):
             ),
             errors=errors,
             description_placeholders={
-                "CONF_ENCRYPTION_KEY": "Channel PSK (Base64)",
+                "CONF_ENCRYPTION_KEY": "Tracked nodes channel PSK (Base64)",
                 "CONF_VIRTUAL_NODE_ID": "Virtual sender node ID",
+                "CONF_SEND_CHANNEL_NAME": "Outgoing/virtual sender channel name",
+                "CONF_SEND_ENCRYPTION_KEY": "Outgoing/virtual sender channel PSK (Base64)",
                 "CONF_PDOP_MIN_THRESHOLD": "Minimum acceptable PDOP value",
                 "CONF_PDOP_MAX_THRESHOLD": "Maximum acceptable PDOP value",
                 "CONF_DEBOUNCE_MS": "Debounce time in milliseconds",
