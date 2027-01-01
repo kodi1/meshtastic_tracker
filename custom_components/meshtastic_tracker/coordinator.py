@@ -14,6 +14,8 @@ from .const import (
     CONF_FRIENDLY_NAME,
     CONF_PDOP_MIN_THRESHOLD,
     CONF_PDOP_MAX_THRESHOLD,
+    DEFAULT_PDOP_MIN_THRESHOLD,
+    DEFAULT_PDOP_MAX_THRESHOLD,
     DEFAULT_VIRTUAL_NODE_ID,
 )
 from . import pb_data
@@ -50,8 +52,12 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
         self.mqtt_topic = base_topic
         self.tracked_nodes = [str(n).strip() for n in (tracked_nodes or []) if n]
         self.friendly_name = friendly_name or "Meshtastic Tracker"
-        self.pdop_min_threshold = float(entry.options.get(CONF_PDOP_MIN_THRESHOLD, 0.5))
-        self.pdop_max_threshold = float(entry.options.get(CONF_PDOP_MAX_THRESHOLD, 8.0))
+        self.pdop_min_threshold = float(
+            entry.options.get(CONF_PDOP_MIN_THRESHOLD, DEFAULT_PDOP_MIN_THRESHOLD)
+        )
+        self.pdop_max_threshold = float(
+            entry.options.get(CONF_PDOP_MAX_THRESHOLD, DEFAULT_PDOP_MAX_THRESHOLD)
+        )
         self.base_topic = base_topic
         self.channel_name = channel_name
         self.encryption_key = encryption_key

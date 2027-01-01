@@ -17,6 +17,8 @@ from .const import (
     CONF_DEBOUNCE_MS,
     CONF_PDOP_MIN_THRESHOLD,
     CONF_PDOP_MAX_THRESHOLD,
+    DEFAULT_PDOP_MIN_THRESHOLD,
+    DEFAULT_PDOP_MAX_THRESHOLD,
     DEFAULT_BASE_TOPIC,
     DEFAULT_CHANNEL_NAME,
     DEFAULT_KEY,
@@ -174,8 +176,12 @@ class MeshtasticOptionsFlowHandler(config_entries.OptionsFlow):
             errors.update(_validate_send_settings(user_input, tracked_nodes))
 
             # Validate PDOP range
-            min_pdop = float(user_input.get(CONF_PDOP_MIN_THRESHOLD, 0.5))
-            max_pdop = float(user_input.get(CONF_PDOP_MAX_THRESHOLD, 8.0))
+            min_pdop = float(
+                user_input.get(CONF_PDOP_MIN_THRESHOLD, DEFAULT_PDOP_MIN_THRESHOLD)
+            )
+            max_pdop = float(
+                user_input.get(CONF_PDOP_MAX_THRESHOLD, DEFAULT_PDOP_MAX_THRESHOLD)
+            )
 
             if min_pdop >= max_pdop:
                 errors["base"] = "invalid_pdop_range"
@@ -224,14 +230,18 @@ class MeshtasticOptionsFlowHandler(config_entries.OptionsFlow):
                     CONF_PDOP_MIN_THRESHOLD,
                     default=current.get(
                         CONF_PDOP_MIN_THRESHOLD,
-                        data.get(CONF_PDOP_MIN_THRESHOLD, 0.5),
+                        data.get(
+                            CONF_PDOP_MIN_THRESHOLD, DEFAULT_PDOP_MIN_THRESHOLD
+                        ),
                     ),
                 ): vol.Coerce(float),
                 vol.Optional(
                     CONF_PDOP_MAX_THRESHOLD,
                     default=current.get(
                         CONF_PDOP_MAX_THRESHOLD,
-                        data.get(CONF_PDOP_MAX_THRESHOLD, 8.0),
+                        data.get(
+                            CONF_PDOP_MAX_THRESHOLD, DEFAULT_PDOP_MAX_THRESHOLD
+                        ),
                     ),
                 ): vol.Coerce(float),
                 vol.Optional(

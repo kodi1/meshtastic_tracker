@@ -76,19 +76,18 @@ class MeshtasticDeviceTracker(CoordinatorEntity, TrackerEntity, RestoreEntity):
     # ------------------------------------------------------------------
 
     def _normalize_pdop(self, raw):
-        """Normalize PDOP to a reasonable float value."""
+        """Convert Meshtastic PDOP (1/100 units) to a float value.
+
+        A missing or zero PDOP means the node did not report a usable GPS
+        dilution of precision value.
+        """
         try:
             val = float(raw)
         except (TypeError, ValueError):
             return None
-        # Auto-detect scaling
-        if val >= 1000:
-            val /= 1000.0
-        elif val >= 100:
-            val /= 100.0
-        elif val >= 10:
-            val /= 10.0
-        return round(val, 3)
+        if val <= 0:
+            return None
+        return round(val / 100.0, 2)
 
     def _normalize_ground_track(self, raw):
         """Normalize ground track from millidegrees to degrees 0–360."""
@@ -182,19 +181,25 @@ class MeshtasticDeviceTracker(CoordinatorEntity, TrackerEntity, RestoreEntity):
 
         # Normalize PDOP for threshold comparison
         pdop_val = self._normalize_pdop(pdop_raw)
-        pdop_min = getattr(self.coordinator, "pdop_min_threshold", 0.5)
-        pdop_max = getattr(self.coordinator, "pdop_max_threshold", 8.0)
+        pdop_min = self.coordinator.pdop_min_threshold
+        pdop_max = self.coordinator.pdop_max_threshold
 
-        update_position = True
-        if pdop_val is not None and (pdop_val < pdop_min or pdop_val > pdop_max):
-            update_position = False
-            _LOGGER.debug(
-                "Skipping location update for %s: PDOP %.2f not in [%.2f–%.2f]",
-                self.node_id,
-                pdop_val,
-                pdop_min,
-                pdop_max,
-            )
+        update_position = pdop_val is not None and pdop_min <= pdop_val <= pdop_max
+        if not update_position:
+            if pdop_val is None:
+                _LOGGER.debug(
+                    "Skipping location update for %s: missing or invalid PDOP (%r)",
+                    self.node_id,
+                    pdop_raw,
+                )
+            else:
+                _LOGGER.debug(
+                    "Skipping location update for %s: PDOP %.2f not in [%.2f–%.2f]",
+                    self.node_id,
+                    pdop_val,
+                    pdop_min,
+                    pdop_max,
+                )
 
         # Only update coordinates if PDOP is acceptable
         if update_position and lat is not None and lon is not None:
