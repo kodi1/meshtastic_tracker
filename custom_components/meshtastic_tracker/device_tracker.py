@@ -4,11 +4,12 @@ import logging
 from datetime import datetime
 from homeassistant.components.device_tracker import TrackerEntity
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.const import ATTR_LATITUDE, ATTR_LONGITUDE
 
 from .const import DOMAIN
+from .entity import node_device_info
+from .identity import node_unique_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,16 +42,13 @@ class MeshtasticDeviceTracker(CoordinatorEntity, TrackerEntity, RestoreEntity):
         self.node_id = node_id
 
         # Unique ID and friendly name
-        self._attr_unique_id = (
-            f"meshtastic_tracker_{coordinator.entry.entry_id}_{node_id}"
+        self._attr_unique_id = node_unique_id(
+            coordinator.entry.entry_id, node_id
         )
 
-        # Device metadata
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, node_id)},
-            name=f"{coordinator.friendly_name} {node_id}",
-            manufacturer="Meshtastic",
-            model="Mesh Node",
+        # Device metadata shared with this node's sensors
+        self._attr_device_info = node_device_info(
+            coordinator.friendly_name, node_id
         )
 
         _LOGGER.debug("Created device tracker for node %s", node_id)
@@ -61,7 +59,7 @@ class MeshtasticDeviceTracker(CoordinatorEntity, TrackerEntity, RestoreEntity):
     @property
     def name(self) -> str:
         """Return dynamic tracker name reflecting current friendly name and node."""
-        return f"{self.coordinator.friendly_name}"
+        return f"{self.coordinator.friendly_name} {self.node_id}"
 
     @property
     def latitude(self):

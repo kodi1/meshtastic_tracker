@@ -26,6 +26,11 @@ from .const import (
 )
 
 from .coordinator import MeshtasticTrackerCoordinator
+from .entity import (
+    async_register_tracker_sensor_id_sync,
+    async_sync_node_entities,
+    async_sync_tracker_sensor_ids,
+)
 from .helpers import validate_meshtastic_id
 from .proto import build_channel_message_envelope
 
@@ -197,7 +202,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.debug("Service meshtastic_tracker.send_packet registered globally")
 
     entry.async_on_unload(entry.add_update_listener(reload_entry))
+    async_sync_node_entities(hass, entry, tracked_nodes)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async_sync_tracker_sensor_ids(hass, entry, tracked_nodes)
+    entry.async_on_unload(
+        async_register_tracker_sensor_id_sync(hass, entry)
+    )
     _LOGGER.debug(
         "Meshtastic Tracker setup complete — topic=%s, nodes=%s, name=%s",
         base_topic,

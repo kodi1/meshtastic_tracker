@@ -6,6 +6,7 @@
         "title": "Meshtastic Tracker Options",
         "description": "Configure the tracked-nodes channel, the virtual sender channel, and GPS filtering.",
         "data": {
+          "tracked_nodes": "Tracked node IDs (comma-separated)",
           "base_topic": "Base MQTT topic",
           "channel_name": "Tracked nodes channel name",
           "encryption_key": "Tracked nodes channel PSK",

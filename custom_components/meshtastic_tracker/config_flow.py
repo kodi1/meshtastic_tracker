@@ -203,7 +203,20 @@ class MeshtasticOptionsFlowHandler(config_entries.OptionsFlow):
         tracked_nodes = self._current(CONF_TRACKED_NODES, [])
 
         if user_input is not None:
-            errors.update(_validate_send_settings(user_input, tracked_nodes))
+            raw_nodes = [
+                n.strip()
+                for n in str(user_input.get(CONF_TRACKED_NODES, "")).split(",")
+                if n.strip()
+            ]
+            invalid_nodes = [n for n in raw_nodes if not NODE_ID_PATTERN.match(n)]
+            if invalid_nodes:
+                errors["base"] = "invalid_node_id"
+                _LOGGER.warning("Invalid node IDs entered: %s", invalid_nodes)
+            normalized_nodes = [node.lower() for node in raw_nodes]
+
+            errors.update(_validate_send_settings(user_input, normalized_nodes))
+            if not errors:
+                user_input[CONF_TRACKED_NODES] = normalized_nodes
 
             # Validate PDOP range
             min_pdop = float(
@@ -216,12 +229,24 @@ class MeshtasticOptionsFlowHandler(config_entries.OptionsFlow):
             if min_pdop >= max_pdop:
                 errors["base"] = "invalid_pdop_range"
             elif not errors:
+                user_input[CONF_TRACKED_NODES] = normalized_nodes
                 return self.async_create_entry(title="", data=user_input)
 
         current = self.config_entry.options
         data = self.config_entry.data
+        if user_input is not None:
+            tracked_nodes = user_input.get(CONF_TRACKED_NODES, tracked_nodes)
+        tracked_nodes_text = ", ".join(
+            tracked_nodes if isinstance(tracked_nodes, list) else [str(tracked_nodes)]
+        )
         data_schema = vol.Schema(
             {
+                vol.Required(
+                    CONF_TRACKED_NODES,
+                    default=tracked_nodes_text,
+                ): selector.TextSelector(
+                    selector.TextSelectorConfig(multiline=False)
+                ),
                 vol.Required(
                     CONF_BASE_TOPIC,
                     default=current.get(

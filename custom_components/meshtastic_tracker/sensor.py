@@ -12,14 +12,17 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN, ATTR_BATTERY_VOLTAGE
+from .entity import node_device_info
+from .identity import node_unique_id
 
 _LOGGER = logging.getLogger(__name__)
 
-# Each sensor: key, name, device_class, unit, state_class
+# Each sensor: data key, display name, entity suffix, device_class, unit, state_class
 SENSOR_DEFS = [
     (
         "temperature",
         "Temperature",
+        "temperature",
         SensorDeviceClass.TEMPERATURE,
         "°C",
         SensorStateClass.MEASUREMENT,
@@ -27,6 +30,7 @@ SENSOR_DEFS = [
     (
         "relative_humidity",
         "Humidity",
+        "humidity",
         SensorDeviceClass.HUMIDITY,
         "%",
         SensorStateClass.MEASUREMENT,
@@ -34,6 +38,7 @@ SENSOR_DEFS = [
     (
         "barometric_pressure",
         "Pressure",
+        "pressure",
         SensorDeviceClass.PRESSURE,
         "hPa",
         SensorStateClass.MEASUREMENT,
@@ -41,6 +46,7 @@ SENSOR_DEFS = [
     (
         "battery_level",
         "Battery Level",
+        "battery_level",
         SensorDeviceClass.BATTERY,
         "%",
         SensorStateClass.MEASUREMENT,
@@ -48,6 +54,7 @@ SENSOR_DEFS = [
     (
         "rx_rssi",
         "RSSI",
+        "rssi",
         SensorDeviceClass.SIGNAL_STRENGTH,
         "dBm",
         SensorStateClass.MEASUREMENT,
@@ -55,12 +62,13 @@ SENSOR_DEFS = [
     (
         "rx_snr",
         "SNR",
+        "snr",
         SensorDeviceClass.SIGNAL_STRENGTH,
         "dB",
         SensorStateClass.MEASUREMENT,
     ),
     # text sensor (plain string, not numeric)
-    ("text", "text", None, None, None),
+    ("text", "text", "text", None, None, None),
 ]
 
 
@@ -69,10 +77,24 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]
     entities = []
     for node in coordinator.tracked_nodes:
-        for key, name, device_class, unit, state_class in SENSOR_DEFS:
+        for (
+            key,
+            name,
+            suffix,
+            device_class,
+            unit,
+            state_class,
+        ) in SENSOR_DEFS:
             entities.append(
                 MeshtasticNodeSensor(
-                    coordinator, node, key, name, device_class, unit, state_class
+                    coordinator,
+                    node,
+                    key,
+                    name,
+                    suffix,
+                    device_class,
+                    unit,
+                    state_class,
                 )
             )
     async_add_entities(entities, True)
@@ -87,6 +109,7 @@ class MeshtasticNodeSensor(CoordinatorEntity, RestoreEntity, SensorEntity):
         node_id: str,
         key: str,
         name: str,
+        suffix: str,
         device_class: SensorDeviceClass | None,
         unit: str | None,
         state_class: SensorStateClass | None,
@@ -94,12 +117,16 @@ class MeshtasticNodeSensor(CoordinatorEntity, RestoreEntity, SensorEntity):
         super().__init__(coordinator)
         self.node_id = node_id
         self._key = key
+        self._suffix = suffix
         # store display name passed in definitions (e.g., "Temperature")
         self._display_name = name
 
         # Home Assistant standard attributes
-        self._attr_unique_id = (
-            f"meshtastic_{coordinator.entry.entry_id}_{node_id}_{key}"
+        self._attr_unique_id = node_unique_id(
+            coordinator.entry.entry_id, node_id, suffix
+        )
+        self._attr_device_info = node_device_info(
+            coordinator.friendly_name, node_id
         )
         self._attr_device_class = device_class
         self._attr_native_unit_of_measurement = unit
@@ -162,7 +189,10 @@ class MeshtasticNodeSensor(CoordinatorEntity, RestoreEntity, SensorEntity):
     def name(self) -> str:
         """Return dynamic name that updates when device is renamed."""
         # include node id so each sensor per-node remains unique and readable
-        return f"{self.coordinator.friendly_name} {self._display_name}"
+        return (
+            f"{self.coordinator.friendly_name} "
+            f"{self.node_id} {self._display_name}"
+        )
 
     async def async_added_to_hass(self):
         """Handle entity addition and restore previous state."""
