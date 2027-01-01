@@ -13,17 +13,18 @@ from .const import (
     CONF_TRACKED_NODES,
     CONF_FRIENDLY_NAME,
     CONF_ENCRYPTION_KEY,
+    CONF_VIRTUAL_NODE_ID,
+    CONF_USE_AEAD,
     CONF_DEBOUNCE_MS,
+    DEFAULT_BASE_TOPIC,
+    DEFAULT_CHANNEL_NAME,
     DEFAULT_DEBOUNCE_MS,
+    DEFAULT_VIRTUAL_NODE_ID,
 )
 
 from .coordinator import MeshtasticTrackerCoordinator
-from .pb_data import packet_send
-from .helpers import (
-    validate_meshtastic_id,
-    validate_channel,
-    validate_hops,
-)
+from .helpers import validate_meshtastic_id
+from .proto import build_channel_message_envelope
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[str] = ["sensor", "device_tracker"]
@@ -34,9 +35,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = entry.data
     options = entry.options
 
-    base_topic = options.get(CONF_BASE_TOPIC, data.get(CONF_BASE_TOPIC, "msh/EU_868"))
+    base_topic = options.get(
+        CONF_BASE_TOPIC, data.get(CONF_BASE_TOPIC, DEFAULT_BASE_TOPIC)
+    )
     channel_name = options.get(
-        CONF_CHANNEL_NAME, data.get(CONF_CHANNEL_NAME, "LongFast")
+        CONF_CHANNEL_NAME, data.get(CONF_CHANNEL_NAME, DEFAULT_CHANNEL_NAME)
     )
 
     tracked_nodes = options.get(CONF_TRACKED_NODES, data.get(CONF_TRACKED_NODES, []))
@@ -46,6 +49,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         or data.get(CONF_FRIENDLY_NAME, "Meshtastic Tracker")
     )
     encryption_key = options.get(CONF_ENCRYPTION_KEY, data.get(CONF_ENCRYPTION_KEY))
+    virtual_node_id = str(
+        options.get(
+            CONF_VIRTUAL_NODE_ID,
+            data.get(CONF_VIRTUAL_NODE_ID, DEFAULT_VIRTUAL_NODE_ID),
+        )
+    ).lower()
+    use_aead = bool(
+        options.get(CONF_USE_AEAD, data.get(CONF_USE_AEAD, False))
+    )
     debounce_ms = options.get(
         CONF_DEBOUNCE_MS, data.get(CONF_DEBOUNCE_MS, DEFAULT_DEBOUNCE_MS)
     )
@@ -57,6 +69,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         tracked_nodes=tracked_nodes,
         friendly_name=friendly_name,
         encryption_key=encryption_key,
+        virtual_node_id=virtual_node_id,
+        use_aead=use_aead,
         debounce_ms=debounce_ms,
     )
 
@@ -68,36 +82,91 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register global send_packet service once
     if not hass.services.has_service(DOMAIN, "send_packet"):
 
+        def _select_send_coordinator(call: ServiceCall):
+            coordinators = hass.data.get(DOMAIN, {})
+            if not coordinators:
+                raise HomeAssistantError("Meshtastic Tracker is not configured")
+            if len(coordinators) == 1:
+                return next(iter(coordinators.values()))
+
+            # For multiple entries, use from_id to select the virtual sender ID.
+            requested = call.data.get("from_id")
+            if isinstance(requested, str):
+                requested = requested.strip().lower()
+                for candidate in coordinators.values():
+                    if candidate.virtual_node_id.lower() == requested:
+                        return candidate
+            raise HomeAssistantError(
+                "Multiple Meshtastic Tracker entries are configured; "
+                "pass the virtual sender ID as from_id"
+            )
+
         async def handle_send_packet(call: ServiceCall):
             """Handle meshtastic_tracker.send_packet service call."""
             data = call.data
             text = data.get("text")
-            if not text:
+            if not isinstance(text, str) or not text:
                 raise HomeAssistantError("Missing required field: text")
 
-            from_id_str = validate_meshtastic_id(data.get("from_id"), "from_id")
-            to_id_str = validate_meshtastic_id(data.get("to_id"), "to_id")
-
-            from_id = int(from_id_str[1:], 16)
-            to_id = int(to_id_str[1:], 16)
-            mqtt_topic = f"{coordinator.base_topic}/2/json/mqtt/!{from_id:08x}"
-            channel = validate_channel(data.get("channel", 0))
-
-            _LOGGER.debug(
-                "Preparing Meshtastic json: text=%s, from=0x%X, to=0x%X, ch=%d",
-                text,
-                from_id,
-                to_id,
-                channel,
+            to_id_str = validate_meshtastic_id(
+                data.get("to_id", "!FFFFFFFF"), "to_id"
             )
+            to_id = int(to_id_str[1:], 16)
+            if to_id != 0xFFFFFFFF:
+                raise HomeAssistantError(
+                    "Direct messages are not supported on Meshtastic 2.8; "
+                    "use the broadcast ID !FFFFFFFF"
+                )
 
-            payload = packet_send(text, to_id, from_id, channel)
-            if not payload:
-                raise HomeAssistantError("Failed to generate payload")
+            send_coordinator = _select_send_coordinator(call)
+            if not send_coordinator.encryption_key:
+                raise HomeAssistantError(
+                    "No channel key is configured for Meshtastic Tracker"
+                )
 
-            await mqtt.async_publish(hass, mqtt_topic, payload, qos=0, retain=False)
+            if "channel" in data:
+                _LOGGER.debug("Ignoring deprecated channel field on send_packet")
+            legacy_from = data.get("from_id")
+            if (
+                legacy_from is not None
+                and str(legacy_from).strip().lower()
+                != send_coordinator.virtual_node_id.lower()
+            ):
+                _LOGGER.debug(
+                    "Ignoring deprecated from_id %s; using configured virtual sender %s",
+                    legacy_from,
+                    send_coordinator.virtual_node_id,
+                )
+
+            from_id = int(send_coordinator.virtual_node_id[1:], 16)
+            try:
+                payload = build_channel_message_envelope(
+                    text=text,
+                    from_id=from_id,
+                    to_id=to_id,
+                    channel_name=send_coordinator.channel_name,
+                    key_b64=send_coordinator.encryption_key,
+                    use_aead=send_coordinator.use_aead,
+                )
+            except ValueError as exc:
+                raise HomeAssistantError(f"Failed to generate payload: {exc}") from exc
+
+            mqtt_topic = (
+                f"{send_coordinator.base_topic}/2/e/"
+                f"{send_coordinator.channel_name}/{send_coordinator.virtual_node_id}"
+            )
             _LOGGER.debug(
-                "Meshtastic json message '%s' published to %s (%d bytes)",
+                "Publishing Meshtastic channel message from %s on %s (channel=%s, aead=%s)",
+                send_coordinator.virtual_node_id,
+                mqtt_topic,
+                send_coordinator.channel_name,
+                send_coordinator.use_aead,
+            )
+            await mqtt.async_publish(
+                hass, mqtt_topic, payload, qos=0, retain=False, encoding=None
+            )
+            _LOGGER.debug(
+                "Meshtastic message '%s' published to %s (%d bytes)",
                 text,
                 mqtt_topic,
                 len(payload),
@@ -135,10 +204,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle config options or friendly name updates."""
     from .const import (
-        DEFAULT_BASE_TOPIC,
+        CONF_CHANNEL_NAME,
         CONF_TRACKED_NODES,
         CONF_ENCRYPTION_KEY,
         CONF_FRIENDLY_NAME,
+        CONF_VIRTUAL_NODE_ID,
+        CONF_USE_AEAD,
     )
 
     coordinator: MeshtasticTrackerCoordinator | None = hass.data[DOMAIN].get(
@@ -153,8 +224,15 @@ async def reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # ✅ Prefer entry.title (UI rename) over options
     new_name = entry.title or entry.options.get(CONF_FRIENDLY_NAME)
     new_topic = entry.options.get(CONF_BASE_TOPIC, coordinator.base_topic)
+    new_channel = entry.options.get(CONF_CHANNEL_NAME, coordinator.channel_name)
     new_nodes = entry.options.get(CONF_TRACKED_NODES, coordinator.tracked_nodes)
     new_key = entry.options.get(CONF_ENCRYPTION_KEY, coordinator.encryption_key)
+    new_virtual_id = str(
+        entry.options.get(CONF_VIRTUAL_NODE_ID, coordinator.virtual_node_id)
+    ).lower()
+    new_use_aead = bool(
+        entry.options.get(CONF_USE_AEAD, coordinator.use_aead)
+    )
     new_debounce = entry.options.get(
         CONF_DEBOUNCE_MS, coordinator._debounce_delay * 1000
     )
@@ -170,8 +248,11 @@ async def reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     if (
         new_topic != coordinator.mqtt_topic
+        or new_channel != coordinator.channel_name
         or new_nodes != coordinator.tracked_nodes
         or new_key != coordinator.encryption_key
+        or new_virtual_id != coordinator.virtual_node_id
+        or new_use_aead != coordinator.use_aead
         or abs(new_debounce - coordinator._debounce_delay * 1000) > 1
     ):
         _LOGGER.debug("Detected config change beyond name — reloading integration")

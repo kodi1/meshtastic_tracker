@@ -12,6 +12,24 @@ def validate_meshtastic_id(value: str, field: str) -> str:
     return value
 
 
+def validate_virtual_node_id(value: str) -> str:
+    """Validate the virtual sender ID used for MQTT-originated broadcasts."""
+    node_id = validate_meshtastic_id(value, "virtual_node_id").lower()
+    if node_id == "!ffffffff":
+        raise HomeAssistantError("virtual_node_id cannot be the broadcast ID")
+    return node_id
+
+
+def validate_channel_name(value: str) -> str:
+    """Validate a Meshtastic channel name used in an MQTT topic."""
+    if not isinstance(value, str) or not value.strip():
+        raise HomeAssistantError("channel_name must not be empty")
+    name = value.strip()
+    if any(char in name for char in "/+#"):
+        raise HomeAssistantError("channel_name must not contain '/', '+' or '#'")
+    return name
+
+
 def validate_channel(value) -> int:
     try:
         ivalue = int(value)

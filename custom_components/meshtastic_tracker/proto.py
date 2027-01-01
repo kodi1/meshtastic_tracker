@@ -4,18 +4,18 @@ Builds and parses ServiceEnvelope messages for MQTT communication.
 https://github.com/kvj/hass_Mtastic_MQTT/blob/main/custom_components/mtastic_mqtt/proto.py
 """
 
-import base64
 import logging
+import secrets
+import struct
 import time
-import os
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from meshtastic.protobuf import mesh_pb2, mqtt_pb2, portnums_pb2, telemetry_pb2
 
-_LOGGER = logging.getLogger(__name__)
+from .channel_crypto import channel_hash, decode_channel_key
 
-# Default encryption key (used when channel PSK is "AQ==")
-DEFAULT_ENC_KEY = "1PG7OiApB1nwvP+rz05pAQ=="
+_LOGGER = logging.getLogger(__name__)
 
 # ----------------------------------------------------------------------------
 # Internal conversion helpers (used for decoding incoming envelopes)
@@ -101,6 +101,16 @@ def _as_text_message(obj, envelope):
     )
 
 
+def _build_nonce(packet_id: int, from_id: int) -> bytes:
+    """Build the 16-byte CryptoEngine nonce: 64-bit packet ID + sender + 4 zero bytes."""
+    return (
+        struct.pack("<I", packet_id)
+        + b"\x00" * 4
+        + struct.pack("<I", from_id)
+        + b"\x00" * 4
+    )
+
+
 _converters = {
     portnums_pb2.POSITION_APP: (mesh_pb2.Position, _as_position),
     portnums_pb2.TELEMETRY_APP: (telemetry_pb2.Telemetry, _as_telemetry),
@@ -130,7 +140,7 @@ def convert_envelope_to_json(envelope) -> dict:
             obj.ParseFromString(envelope.packet.decoded.payload)
             _LOGGER.debug(f"convert_packet_to_json(): proto = {obj}")
         else:
-            obj = envelope.packet.decoded.payload.decode("utf8")
+            obj = envelope.packet.decoded.payload.decode("utf-8", errors="ignore")
 
         type_, payload = config[1](obj, envelope)
         if type_ and payload:
@@ -149,95 +159,96 @@ def convert_envelope_to_json(envelope) -> dict:
 # ----------------------------------------------------------------------------
 
 
-def build_encrypted_envelope(
+def build_channel_message_envelope(
     text: str,
     from_id: int,
     to_id: int,
-    channel: int,
+    channel_name: str,
     key_b64: str,
-    channel_id: str = None,
-    gateway_id: str = None,
+    use_aead: bool = False,
     hops: int = 3,
-    rx_snr: float = 0.0,
-    rx_rssi: float = 0.0,
-):
-    """
-    Build a fully encrypted ServiceEnvelope ready to send over MQTT.
-    Mirrors Meshtastic device behavior (AES-CTR mode).
-    """
+) -> bytes:
+    """Build a serialized 2.8 ServiceEnvelope for a channel text message."""
+    if not text:
+        raise ValueError("Message text must not be empty")
+    if not channel_name:
+        raise ValueError("Channel name must not be empty")
+    if from_id <= 0 or from_id >= 0xFFFFFFFF:
+        raise ValueError("Sender ID must be a unicast node ID")
+    if to_id <= 0 or to_id > 0xFFFFFFFF:
+        raise ValueError("Destination ID is out of range")
 
-    try:
-        # --- Step 1: Decode PSK (Base64) ---
-        key_bytes = base64.b64decode(
-            key_b64.replace("_", "/").replace("-", "+").encode("ascii")
+    key_bytes = decode_channel_key(key_b64)
+
+    data_msg = mesh_pb2.Data()
+    data_msg.portnum = portnums_pb2.PortNum.TEXT_MESSAGE_APP
+    data_msg.payload = text.encode("utf-8")
+    plaintext = data_msg.SerializeToString()
+
+    packet_id = secrets.randbits(32) or 1
+    nonce = _build_nonce(packet_id, from_id)
+
+    if use_aead:
+        aad = struct.pack("<II", from_id, to_id)
+        ciphertext = AESCCM(key_bytes, tag_length=12).encrypt(
+            nonce[:13], plaintext, aad
         )
-        if len(key_bytes) == 1 and key_bytes[0] == 0x01:
-            key_bytes = base64.b64decode(DEFAULT_ENC_KEY.encode("ascii"))
-
-        # --- Step 2: Build inner Data message ---
-        data_msg = mesh_pb2.Data()
-        data_msg.portnum = portnums_pb2.PortNum.TEXT_MESSAGE_APP
-        data_msg.payload = text.encode("utf-8")
-        plaintext = data_msg.SerializeToString()
-
-        # --- Step 3: Create nonce & encrypt using AES-CTR ---
-        packet_id = int.from_bytes(os.urandom(4), "little")  # 32-bit safe random ID
-        nonce = packet_id.to_bytes(8, "little") + from_id.to_bytes(8, "little")
-
+    else:
         cipher = Cipher(
             algorithms.AES(key_bytes), modes.CTR(nonce), backend=default_backend()
         )
         encryptor = cipher.encryptor()
         ciphertext = encryptor.update(plaintext) + encryptor.finalize()
 
-        # --- Step 4: Build MeshPacket ---
-        packet = mesh_pb2.MeshPacket()
-        packet.id = packet_id
-        setattr(packet, "from", from_id)  # Python reserved keyword workaround
-        packet.to = to_id
-        packet.channel = channel
-        packet.hop_limit = hops
-        packet.hop_start = hops
-        packet.rx_snr = int(rx_snr)  # Typically 0 on send
-        packet.rx_rssi = int(rx_rssi)  # Typically 0 on send
-        packet.priority = mesh_pb2.MeshPacket.Priority.HIGH
-        packet.rx_time = int(time.time())
-        packet.encrypted = ciphertext
+    packet = mesh_pb2.MeshPacket()
+    packet.id = packet_id
+    setattr(packet, "from", from_id)  # Python reserved keyword workaround
+    packet.to = to_id
+    # On the wire, encrypted packets carry the channel hash, not the index.
+    packet.channel = channel_hash(channel_name, key_bytes, use_aead)
+    packet.hop_limit = hops
+    packet.hop_start = hops
+    packet.priority = mesh_pb2.MeshPacket.Priority.HIGH
+    packet.rx_time = int(time.time())
+    packet.encrypted = ciphertext
 
-        # --- Step 5: Wrap into ServiceEnvelope ---
-        envelope = mqtt_pb2.ServiceEnvelope()
-        envelope.packet.CopyFrom(packet)
-        if channel_id:
-            envelope.channel_id = channel_id
-        if gateway_id:
-            envelope.gateway_id = gateway_id
+    node_id = f"!{from_id:08x}"
+    envelope = mqtt_pb2.ServiceEnvelope()
+    envelope.packet.CopyFrom(packet)
+    envelope.channel_id = channel_name
+    envelope.gateway_id = node_id
 
-        _LOGGER.debug(f"Built encrypted envelope: {envelope}")
-        return envelope
-
-    except Exception as e:
-        _LOGGER.exception(f"Failed to build encrypted envelope: {e}")
-        return None
+    return envelope.SerializeToString()
 
 
-def try_encrypt_envelope(envelope, key_b64):
-    """Decrypt a received envelope using AES-CTR (for debugging or inspection)."""
-    key_bytes = base64.b64decode(
-        key_b64.replace("_", "/").replace("-", "+").encode("ascii")
-    )
-    if len(key_bytes) == 1 and key_bytes[0] == 0x01:
-        key_bytes = base64.b64decode(DEFAULT_ENC_KEY.encode("ascii"))
+def try_encrypt_envelope(envelope, key_b64, use_aead: bool = False):
+    """Decrypt a received envelope into ``packet.decoded``.
 
-    nonce = envelope.packet.id.to_bytes(8, "little") + getattr(
-        envelope.packet, "from"
-    ).to_bytes(8, "little")
+    Mirrors Meshtastic's CryptoEngine/AES-CTR nonce layout and supports
+    AES-CCM channels when ``use_aead`` is enabled.
+    """
+    packet = envelope.packet
+    if not packet.HasField("encrypted") or not packet.encrypted:
+        raise ValueError("Packet has no encrypted payload")
 
-    cipher = Cipher(
-        algorithms.AES(key_bytes), modes.CTR(nonce), backend=default_backend()
-    )
-    decryptor = cipher.decryptor()
-    decrypted_bytes = decryptor.update(envelope.packet.encrypted) + decryptor.finalize()
+    key_bytes = decode_channel_key(key_b64)
+    from_id = getattr(packet, "from")
+    nonce = _build_nonce(packet.id, from_id)
+
+    if use_aead:
+        aad = struct.pack("<II", from_id, packet.to)
+        decrypted_bytes = AESCCM(key_bytes, tag_length=12).decrypt(
+            nonce[:13], packet.encrypted, aad
+        )
+    else:
+        cipher = Cipher(
+            algorithms.AES(key_bytes), modes.CTR(nonce), backend=default_backend()
+        )
+        decryptor = cipher.decryptor()
+        decrypted_bytes = (
+            decryptor.update(packet.encrypted) + decryptor.finalize()
+        )
 
     data = mesh_pb2.Data()
     data.ParseFromString(decrypted_bytes)
-    envelope.packet.decoded.CopyFrom(data)
+    packet.decoded.CopyFrom(data)

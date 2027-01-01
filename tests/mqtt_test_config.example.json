@@ -1,0 +1,15 @@
+{
+  "host": "127.0.0.1",
+  "port": 1883,
+  "username": "user",
+  "password": "pass",
+  "tls": false,
+  "timeout": 10,
+  "base_topic": "lora/msh/Bulgaria",
+  "channel_name": "Bulgaria",
+  "encryption_key": "AQ==",
+  "virtual_node_id": "!babaceca",
+  "use_aead": false,
+  "to_id": "!FFFFFFFF",
+  "qos": 0
+}

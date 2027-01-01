@@ -4,6 +4,8 @@ DOMAIN = "meshtastic_tracker"
 
 # Configuration keys
 CONF_ENCRYPTION_KEY = "encryption_key"
+CONF_VIRTUAL_NODE_ID = "virtual_node_id"
+CONF_USE_AEAD = "use_aead"
 CONF_TRACKED_NODES = "tracked_nodes"
 CONF_FRIENDLY_NAME = "friendly_name"
 CONF_BASE_TOPIC = "base_topic"
@@ -18,6 +20,7 @@ DEFAULT_CHANNEL_NAME = "LongFast"
 DEFAULT_FRIENDLY_NAME = "Meshtastic Tracker"
 DEFAULT_DEBOUNCE_MS = 500  # milliseconds
 DEFAULT_KEY = "1PG7OiApB1nwvP+rz05pAQ=="
+DEFAULT_VIRTUAL_NODE_ID = "!deadbeef"
 
 # Entity attributes
 ATTR_LAST_RECEIVER = "last_receiver"

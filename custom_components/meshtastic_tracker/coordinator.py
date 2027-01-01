@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import json
 from typing import Any, Optional
 
 from homeassistant.core import HomeAssistant
@@ -10,7 +9,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.components import mqtt
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, CONF_FRIENDLY_NAME, CONF_PDOP_MIN_THRESHOLD, CONF_PDOP_MAX_THRESHOLD
+from .const import (
+    DOMAIN,
+    CONF_FRIENDLY_NAME,
+    CONF_PDOP_MIN_THRESHOLD,
+    CONF_PDOP_MAX_THRESHOLD,
+    DEFAULT_VIRTUAL_NODE_ID,
+)
 from . import pb_data
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,10 +33,18 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
         tracked_nodes: list[str] | None = None,
         friendly_name: str | None = None,
         encryption_key: Optional[str] = None,
+        virtual_node_id: str = DEFAULT_VIRTUAL_NODE_ID,
+        use_aead: bool = False,
         debounce_ms: int = 100,
     ) -> None:
         """Initialize the coordinator."""
-        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=None)
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=DOMAIN,
+            update_interval=None,
+            config_entry=entry,
+        )
         self.hass = hass
         self.entry = entry
         self.mqtt_topic = base_topic
@@ -42,8 +55,9 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
         self.base_topic = base_topic
         self.channel_name = channel_name
         self.encryption_key = encryption_key
+        self.virtual_node_id = virtual_node_id
+        self.use_aead = use_aead
         self._mqtt_unsub_proto = None
-        self._mqtt_unsub_json = None
         self.latest: dict[str, Any] = {}
         self._debounce_task: asyncio.Task | None = None
         self._debounce_delay = debounce_ms / 1000.0  # convert to seconds
@@ -80,7 +94,6 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
             raise UpdateFailed("MQTT not initialized after waiting 50s")
 
         mqtt_proto = f"{self.base_topic}/2/e/{self.channel_name}/#"
-        mqtt_json = f"{self.base_topic}/2/json/#"
 
         try:
             _LOGGER.debug("Subscribing to MQTT proto topic: %s", mqtt_proto)
@@ -92,15 +105,6 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
                 encoding=None,
             )
             _LOGGER.info("Subscribed to MQTT proto topic: %s", mqtt_proto)
-
-            _LOGGER.debug("Subscribing to MQTT json topic: %s", mqtt_json)
-            self._mqtt_unsub_json = await mqtt.async_subscribe(
-                self.hass,
-                mqtt_json,
-                self._mqtt_message_callback_json,
-                qos=0,
-            )
-            _LOGGER.info("Subscribed to MQTT json topic: %s", mqtt_json)
         except Exception as exc:
             _LOGGER.exception("Failed to subscribe to MQTT topic: %s", exc)
             raise UpdateFailed(f"MQTT subscribe failed: {exc}") from exc
@@ -111,10 +115,6 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
         if self._debounce_task and not self._debounce_task.done():
             self._debounce_task.cancel()
 
-        if self._mqtt_unsub_json:
-            self._mqtt_unsub_json()
-            self._mqtt_unsub_json = None
-
         if self._mqtt_unsub_proto:
             self._mqtt_unsub_proto()
             self._mqtt_unsub_proto = None
@@ -122,37 +122,6 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
         _LOGGER.info("Meshtastic Tracker stopped")
 
     # ------------------------------------------------------------------
-    async def _mqtt_message_callback_json(self, msg):
-        """Handle incoming MQTT JSON messages."""
-        try:
-            payload = msg.payload
-            _LOGGER.debug(
-                "Received MQTT message on %s (%d bytes)", msg.topic, len(payload)
-            )
-            json_data = json.loads(payload)
-            node_id = f"!{json_data.get('from'):08x}"
-            if self.tracked_nodes and node_id not in self.tracked_nodes:
-                _LOGGER.debug("Ignoring message from untracked node: %s", node_id)
-                return
-
-            payload_data = json_data.get("payload", {})
-            text = payload_data.get("text")
-
-            if not text:
-                return
-
-            data = {
-                "text": text,
-                "txt_time": json_data.get("timestamp"),
-                "text_to": f"!{json_data.get('to'):08x}",
-                "topic": msg.topic.split("/")[-2],
-            }
-
-            self._queue_update(node_id, data)
-
-        except Exception as exc:
-            _LOGGER.exception("Error processing MQTT message: %s", exc)
-
     async def _mqtt_message_callback(self, msg):
         """Handle incoming MQTT messages."""
         try:
@@ -161,7 +130,9 @@ class MeshtasticTrackerCoordinator(DataUpdateCoordinator):
                 "Received MQTT message on %s (%d bytes)", msg.topic, len(payload)
             )
 
-            data = pb_data.packet_receive(payload, self.encryption_key)
+            data = pb_data.packet_receive(
+                payload, self.encryption_key, use_aead=self.use_aead
+            )
             if not data:
                 _LOGGER.debug("Decoded payload was empty or invalid")
                 return

@@ -6,7 +6,7 @@ This custom [Home Assistant](https://www.home-assistant.io/) integration adds **
 
 The integration automatically creates **device trackers**, **telemetry sensors**, and **environmental data sensors** for all nodes visible within a given MQTT Meshtastic channel. It merges data across all gateways participating in that channel to maintain consistent node state visibility.
 
-Additionally, the addon provides the ability to **send messages** to nodes via MQTT using the Meshtastic MQTT/JSON format.
+Additionally, the addon provides the ability to **send encrypted channel broadcasts** via MQTT using the Meshtastic 2.8 protobuf format.
 
 > 🧩 Some parts of this integration are adapted from [kvj/hass_Mtastic_MQTT](https://github.com/kvj/hass_Mtastic_MQTT).  
 > Updated, refactored, and expanded for modern Home Assistant and the latest Meshtastic protocol.
@@ -17,8 +17,8 @@ Additionally, the addon provides the ability to **send messages** to nodes via M
 
 - 🗺️ **Device Tracker** — Tracks nodes across multiple gateways in the same MQTT channel  
 - 🌡️ **Telemetry & Environment Sensors** — Battery, voltage, RSSI, SNR, hops, temperature, humidity, and more  
-- 💬 **Send Messages** — Supports channel messages over Meshtastic MQTT/JSON (no private messages)  
-- 🔧 **Local Meshtastic Library** — Uses a local version of Meshtastic Protobufs (v2.7.3) for Home Assistant compatibility  
+- 💬 **Send Messages** — Encrypted channel broadcasts over Meshtastic 2.8 MQTT protobufs using a configured virtual sender ID
+- 🔧 **Meshtastic Protobufs** — Uses the Meshtastic Python protobuf definitions for packet decoding and encoding
 - 🧩 **HACS Compatible** — Fully supported by the [Home Assistant Community Store](https://hacs.xyz/)
 
 ---
@@ -61,23 +61,28 @@ You can install this integration directly through HACS.
 
 1. Go to **Settings → Devices & Services → Add Integration**.  
 2. Search for **Meshtastic Tracker**.  
-3. Enter your MQTT broker details and the topic (e.g. `msh/EU_868/2/e/LongFast`).  
-4. Save — entities will appear automatically.
+3. Enter the base topic (e.g. `msh/EU_868`), channel name (e.g. `LongFast`), channel PSK, and virtual sender node ID (default `!deadbeef`).
+4. Enable **Channel uses AEAD** if the channel was switched to AES-CCM on Meshtastic 2.8.1 or later. Otherwise leave it off for standard AES-CTR channels.
+5. Save — entities will appear automatically.
 
 ---
 
 ## 💬 Message Sending
 
-Messages are sent and received using the **Meshtastic MQTT/JSON** format.  
-Only **channel messages** are supported — direct (private) messages are not available since public node keys are not known.
+Meshtastic 2.8 removed MQTT JSON support, so sending uses encrypted protobuf `ServiceEnvelope` packets on the `/2/e/` topic family.
 
-For full details on message formats, see the official documentation:  
+- Only **channel broadcasts** are supported (`to_id: "!FFFFFFFF"`). Direct messages are rejected because 2.8 requires PKI encryption for them.
+- The channel name and PSK configured during setup are used for packet construction. Configure the PSK explicitly—use `AQ==` for the public default channel.
+- Messages are sent as a configurable **virtual node ID**, default `!deadbeef`. This ID must differ from the real MQTT gateway's node ID so the gateway accepts the downlink. It should not collide with a real node on the mesh.
+- Outgoing packets are signed only by channel encryption. Recipients using the default `Compatible` packet-signature policy accept them; `Strict` mode may reject them.
+
+The service publishes to:
+```text
+<base_topic>/2/e/<channel_name>/!<virtual_node_id>
+```
+
+For full details on the protocol, see the official documentation:
 👉 [Meshtastic MQTT Integration Guide](https://meshtastic.org/docs/software/integrations/mqtt/)
-
-Example topic for sending and receiving:
-```
-msh/EU_868/2/e/LongFast
-```
 
 ---
 
@@ -108,16 +113,16 @@ topic msh/EU_868/2/e/LongFast/# both 0 lora/ ""
 ### Notes:
 - Replace `<your_random_id>` with a **unique random string**, e.g. `ha_bridge_01`.  
 - The topic `msh/EU_868/2/e/LongFast` should match your configured Meshtastic channel.  
-- Only the `json/mqtt` topic family is used by this integration for messaging.
+- The `/2/e/` protobuf topic family is used by this integration for both receiving and sending.
 
 ---
 
 ## 🧠 How It Works
 
-1. Subscribes to the configured Meshtastic MQTT topic.  
-2. Parses MQTT/JSON packets locally using bundled protobufs.  
+1. Subscribes to the configured Meshtastic MQTT protobuf topic.
+2. Parses protobuf packets locally using the Meshtastic Python protobuf definitions.
 3. Creates `device_tracker` and `sensor` entities in Home Assistant.  
-4. Provides the `send_packet` service for sending messages.
+4. Provides the `send_packet` service for encrypted channel broadcasts.
 
 ---
 
@@ -143,6 +148,28 @@ logger:
   logs:
     custom_components.meshtastic_tracker: debug
 ```
+
+---
+
+## 🧪 Tests
+
+Unit tests do not require external services:
+
+```bash
+python -m unittest discover -s tests
+```
+
+The MQTT integration test publishes a real encrypted channel message to the
+broker configured in `tests/mqtt_test_config.json`. Copy the example config
+and adjust it for your broker before running the test:
+
+```bash
+cp tests/mqtt_test_config.example.json tests/mqtt_test_config.json
+python -m unittest tests.test_mqtt_publish
+```
+
+Set `username`/`password` to `null` for an anonymous broker. The test is
+skipped automatically when `tests/mqtt_test_config.json` is not present.
 
 ---
 

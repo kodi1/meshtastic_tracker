@@ -10,14 +10,13 @@ import paho.mqtt.client as paho
 from cachetools import TTLCache
 
 import sys
-import json
 from pathlib import Path
 
 import meshtastic.protobuf.mqtt_pb2 as mqtt_pb2
 from .proto import (
+    build_channel_message_envelope,
     convert_envelope_to_json,
     try_encrypt_envelope,
-    build_encrypted_envelope,
 )
 
 # ----------------------------------------------------------------------------
@@ -40,7 +39,7 @@ seen_ids = TTLCache(maxsize=100, ttl=10)  # deduplication
 # ----------------------------------------------------------------------------
 
 
-def packet_receive(msg, key: str = None):
+def packet_receive(msg, key: str = None, use_aead: bool = False):
     """
     Parse an incoming MQTT message containing a protobuf ServiceEnvelope.
     Deduplicates, decrypts, and converts to JSON.
@@ -67,7 +66,7 @@ def packet_receive(msg, key: str = None):
 
         if env.packet.HasField("encrypted"):
             try:
-                try_encrypt_envelope(env, key)
+                try_encrypt_envelope(env, key, use_aead=use_aead)
                 _LOGGER.debug(f"Decrypted envelope: {env.packet}")
             except Exception as e:
                 _LOGGER.warning(f"Decryption failed for packet {packet_id}: {e}")
@@ -81,22 +80,6 @@ def packet_receive(msg, key: str = None):
         _LOGGER.exception(f"Error parsing protobuf message: {e}")
         return None
 
-
-def packet_send(
-    text: str,
-    to_id: int,
-    gw_id: int,
-    channel: int,
-):
-    _msg = {
-        'channel': channel,
-        'to': to_id,
-        'from': gw_id,
-        'type': 'sendtext',
-        'payload': text
-    }
-
-    return json.dumps(_msg)
 
 # ----------------------------------------------------------------------------
 # MQTT Callbacks
@@ -156,7 +139,8 @@ if __name__ == "__main__":
     try:
         node_id = 0xBABACECA
         receiving_id = 0xFFFFFFFF
-        topic = f"lora/msh/Bulgaria/2/json/mqtt/!{node_id:x}"
+        channel_name = "Bulgaria"
+        topic = f"lora/msh/Bulgaria/2/e/{channel_name}/!{node_id:08x}"
 
         _LOGGER.info("Connected — press Enter to send messages, or Ctrl+C to quit.")
 
@@ -164,19 +148,17 @@ if __name__ == "__main__":
             text = input("Enter message: ").strip()
             if not text:
                 continue
-            payload = packet_send(
-                text,
-                receiving_id,
-                node_id,
-                0
+            payload = build_channel_message_envelope(
+                text=text,
+                from_id=node_id,
+                to_id=receiving_id,
+                channel_name=channel_name,
+                key_b64="AQ==",
             )
-            if payload:
-                result = client.publish(topic, payload)
-                _LOGGER.info(
-                    f"Sent encrypted message '{text}' to {topic} (rc={result.rc})"
-                )
-            else:
-                _LOGGER.error("Payload is not valid ...")
+            result = client.publish(topic, payload)
+            _LOGGER.info(
+                f"Sent encrypted message '{text}' to {topic} (rc={result.rc})"
+            )
 
     except KeyboardInterrupt:
         _LOGGER.info("Interrupted by user, stopping MQTT...")

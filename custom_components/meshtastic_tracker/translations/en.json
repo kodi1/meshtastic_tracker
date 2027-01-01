@@ -8,16 +8,22 @@
   },
   "config": {
     "error": {
-      "invalid_pdop_range": "Minimum PDOP must be lower than maximum PDOP."
+      "invalid_base_topic": "Base topic must be non-empty and must not contain '+' or '#'.",
+      "invalid_channel_key": "Enter a valid Base64 Meshtastic channel PSK (for example AQ== for the public default key).",
+      "invalid_channel_name": "Channel name must be non-empty and must not contain '/', '+' or '#'.",
+      "invalid_node_id": "Enter node IDs in the format !XXXXXXXX.",
+      "invalid_pdop_range": "Minimum PDOP must be lower than maximum PDOP.",
+      "invalid_virtual_node_id": "Virtual node ID must be !XXXXXXXX and cannot be !FFFFFFFF.",
+      "virtual_node_conflicts_with_tracked": "The virtual sender ID cannot also be a tracked real node."
     },
     "step": {
       "user": {
         "title": "Meshtastic Tracker Configuration",
-        "description": "Configure tracked nodes and MQTT parameters."
+        "description": "Configure tracked nodes, the MQTT channel, and the virtual sender used for outgoing messages."
       },
       "init": {
         "title": "Meshtastic Tracker Options",
-        "description": "Set PDOP range thresholds to control GPS accuracy filtering."
+        "description": "Configure the MQTT channel, virtual sender, PSK, and GPS filtering."
       }
     }
   }
